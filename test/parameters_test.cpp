@@ -31,34 +31,18 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
-#include <map>
-#include <vector>
-#include <string>
-#include <algorithm>
-#include <numeric>
 #include "digitization.h"
-#include "operatorLoader.h"
-#include "globalFunc.h"
 
-
-int main(){
-    std::vector<std::vector<double> > data = {{2,0.3}, {2,0.2}, {1,0.9}, {3, -0.24}, {3, -0.12}, {3, 0.67}};
-    Model parameters;
-    print_matrix(data);
-    data = Scale_pieces(data, parameters);
-    print_matrix(data);
-    std::vector<std::size_t> test_v= {1,2,3,5,5,5};
-    
-    if (true) print_vector(vslice(test_v, 2, test_v.size()));
-
-    std::string sorting = "2-norm";
-    if (sorting == "2-norm"){
-        std::cout << "test digitization:" << std::endl;  
+int main() {
+    const std::vector<std::vector<double>> data{{2,0.3},{2,0.2},{1,0.9},{3,-0.24},{3,-0.12},{3,0.67}};
+    for (double scl : {0., 0.5, 1., 2.}) {
+        Model model;
+        auto scaled = scale_pieces(data, model, scl);
+        auto labels = aggregate(scaled, model, 0.5, "2-norm", false);
+        auto direct = digitize(data, 0.5, "2-norm", scl, false);
+        if (labels.size() != data.size() || model._symbols != direct._symbols) return 1;
+        for (std::size_t i = 0; i < model._centers.size(); ++i)
+            if (norm(model._centers[i] - direct._centers.at(i)) > 1e-12) return 1;
     }
-    int scl = 1;
-    double alpha = 0.5;
-    parameters = Digitize(data, alpha, "2-norm", scl);
-    print_vector(parameters._symbols);
-
-    std::cout << std::round(3.212) << std::endl;
+    return 0;
 }

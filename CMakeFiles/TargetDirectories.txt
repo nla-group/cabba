@@ -1,4 +1,0 @@
-/home/chenxinye/Desktop/TESTSNN/cabba/CMakeFiles/rebuild_cache.dir
-/home/chenxinye/Desktop/TESTSNN/cabba/CMakeFiles/edit_cache.dir
-/home/chenxinye/Desktop/TESTSNN/cabba/CMakeFiles/ABBA.dir
-/home/chenxinye/Desktop/TESTSNN/cabba/CMakeFiles/abba.dir

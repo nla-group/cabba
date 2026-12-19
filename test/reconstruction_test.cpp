@@ -30,29 +30,15 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
-#include <iostream>
-#include <string>
-#include <vector>
-#include <algorithm>
-
 #include "compress.h"
-#include "digitization.h"
-#include "reconstruction.h"
 #include "ABBA.h"
-using namespace std;
-
-
-int main(){
-    vector<double> test_series = {1, 2, -3, 2, 3, -5};
-    cout << "*****************************test function" << endl<< endl; 
-    vector<vector<double> > pieces = Compress(test_series, 0.5, 10000, true);
-    Model model = Digitize(pieces, 0.5, "2-norm", 1);
-    print_matrix("pieces: ", pieces);
-    print_vector("symbols: ", model._symbols); 
-    vector<vector<double> > r_pieces = inverse_digitize(model);
-    print_matrix("reconstruction pieces: ", r_pieces);
-    vector<vector<double> > q_pieces = quantize(r_pieces);
-    print_matrix("quantize pieces: ", q_pieces);
-    vector<double> r_series = inverse_compress(q_pieces, test_series[0]);
-    print_vector("reconstruction series: ", r_series);
+int main() {
+    std::vector<double> x{1, 2, -3, 2, 3, -5};
+    auto pieces = compress(x, 0, -1, false);
+    auto model = digitize(pieces, 0, "2-norm", 1, false);
+    auto y = inverse_compress(quantize(inverse_digitize(model)), x.front());
+    if (x != y) return 1;
+    std::vector<std::vector<double>> fractional{{1.5,0},{1,0},{1.5,0}};
+    auto rounded = quantize(fractional);
+    return rounded[0][0] != 2 || rounded[1][0] != 1 || rounded[2][0] != 1;
 }

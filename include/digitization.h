@@ -34,41 +34,33 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include <map>
-#include <vector>
 #include <string>
-#include <algorithm>
-#include <numeric>
-
+#include <vector>
 #include "operatorLoader.h"
 #include "globalFunc.h"
 
-
-struct Model{
-    int _scl = 1;
-    double _len_Param[2] = {0.0, 0.0};
-    double _inc_Param[2] = {0.0, 0.0};
+struct Model {
+    double _scl = 1;
+    double _len_Param[2] = {0, 1};
+    double _inc_Param[2] = {0, 1};
     std::vector<std::string> _symbols;
     std::map<std::string, int> _hashmap;
     std::map<int, std::string> _inverse_hashmap;
-    std::vector<std::vector<double> > _centers;
+    std::vector<std::vector<double>> _centers;
+    // Retained only between the standalone scale_pieces and aggregate calls.
+    std::vector<double> original_lengths;
 };
 
-
-void 
-cal_standard_value(std::vector<double>,  double &, double &);
-
-
-std::vector<std::vector<double> > 
-scale_pieces(std::vector<std::vector<double> >, Model &, int scl=1);
-
-std::vector<int> 
-aggregate(std::vector<std::vector<double> >, Model &, double alpha=0.5, std::string sorting="2-norm", bool verbose=true);
-
-Model 
-digitize(std::vector<std::vector<double> >, double alpha=0.5, std::string sorting="2-norm", int scl=1, bool verbose=true);
-
-
-std::vector<std::vector<double> > 
-inverse_digitize(Model& parameters);
-
-#endif // DIGITIZATION_H
+void validate_digitization(double alpha, const std::string& sorting, double scl);
+void cal_standard_value(const std::vector<double>& values, double& mean, double& stddev);
+std::vector<std::vector<double>> scale_pieces(std::vector<std::vector<double>> pieces,
+                                              Model& model, double scl = 1);
+std::vector<int> aggregate(const std::vector<std::vector<double>>& scaled, Model& model,
+                           double alpha = 0.5, const std::string& sorting = "2-norm",
+                           bool verbose = true);
+Model digitize(const std::vector<std::vector<double>>& pieces, double alpha = 0.5,
+               const std::string& sorting = "2-norm", double scl = 1, bool verbose = true);
+std::vector<std::vector<double>> inverse_digitize(const Model& model);
+std::vector<std::vector<double>> inverse_digitize(const Model& model,
+                                                 const std::vector<std::string>& symbols);
+#endif

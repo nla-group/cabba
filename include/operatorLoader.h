@@ -34,19 +34,30 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
+#include <stdexcept>
 #include <vector>
 
-// scalar + vector 
-template <typename T> std::vector<T> 
-operator+(const T scalar, std::vector<T> vec);
+template <typename T> std::vector<T> operator+(T scalar, std::vector<T> values) {
+    for (auto& x : values) x += scalar;
+    return values;
+}
 
-// vector - vector
-template <typename T> std::vector<T> 
-operator-(const std::vector<T>& vec1, const std::vector<T>& vec2);
+template <typename T> std::vector<T> operator*(T scalar, std::vector<T> values) {
+    for (auto& x : values) x *= scalar;
+    return values;
+}
 
-// scalar * vector  
-template <typename T> std::vector<T> 
-operator*(const T scalar, std::vector<T>& vec);
+template <typename T>
+std::vector<T> operator-(std::vector<T> a, const std::vector<T>& b) {
+    if (a.size() != b.size()) throw std::invalid_argument("Vector sizes differ");
+    for (std::size_t i = 0; i < a.size(); ++i) a[i] -= b[i];
+    return a;
+}
 
-
-#endif // OPERATOR_LOADER_H
+template <typename T>
+std::vector<T> operator+(std::vector<T> a, const std::vector<T>& b) {
+    if (a.size() != b.size()) throw std::invalid_argument("Vector sizes differ");
+    for (std::size_t i = 0; i < a.size(); ++i) a[i] += b[i];
+    return a;
+}
+#endif

@@ -32,191 +32,220 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include "digitization.h"
-#include "operatorLoader.h"
-#include "globalFunc.h"
+#include <limits>
+#include <utility>
 
-#include <map>
-#include <cmath>
-#include <vector>
-#include <string>
-#include <algorithm>
-#include <iostream>
-#include <numeric>
+using Rows = std::vector<std::vector<double>>;
 
+void validate_digitization(double alpha, const std::string& sorting, double scl) {
+    if (alpha < 0 || scl < 0 || !std::isfinite(alpha) || !std::isfinite(scl))
+        throw std::invalid_argument("alpha and scl must be finite and nonnegative");
+    if (sorting != "lexi" && sorting != "1-norm" && sorting != "2-norm")
+        throw std::invalid_argument("Expected lexi, 1-norm or 2-norm");
+}
 
+void cal_standard_value(const std::vector<double>& values, double& mean, double& stddev) {
+    if (values.empty()) throw std::invalid_argument("Empty feature column");
+    mean = std::accumulate(values.begin(), values.end(), 0.0) / values.size();
+    double sum = 0;
+    for (double v : values) {
+        const double d = v - mean;
+        sum += d * d;
+    }
+    stddev = std::sqrt(sum / values.size());
+    if (!std::isfinite(stddev)) throw std::overflow_error("Non-finite standard deviation");
+}
 
-std::vector<int> 
-aggregate(std::vector<std::vector<double> > pieces, Model &parameters, double alpha, std::string sorting, bool verbose){
-    auto num = (double) pieces.size();
-    std::vector<double> indices = arange(num);
-    // std::cout << "pieces" << std::endl;
-    // print_matrix(pieces);
-    if (sorting == "lexi"){
-        indices = arg_lexisort(pieces);
-    }else if (sorting == "2-norm"){
-        indices = argsort_norm(pieces, sorting);
-    }else if (sorting == "1-norm"){
-        indices = argsort_norm(pieces, sorting);
+namespace {
+struct Point { double length, increment; };
+
+void check_rows(const Rows& rows, bool scaled = false) {
+    if (rows.empty() || rows.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        throw std::invalid_argument("Invalid segment count");
+    for (const auto& row : rows)
+        if (row.size() < 2 || !std::isfinite(row[0]) || !std::isfinite(row[1]) ||
+            (!scaled && row[0] < 1))
+            throw std::invalid_argument("Invalid segment coordinates");
+}
+
+std::vector<Point> scale(const Rows& rows, Model& model, double scl) {
+    check_rows(rows);
+    std::vector<double> column(rows.size());
+    for (int k = 0; k < 2; ++k) {
+        for (std::size_t i = 0; i < rows.size(); ++i) column[i] = rows[i][k];
+        double mean, deviation;
+        cal_standard_value(column, mean, deviation);
+        if (deviation == 0) deviation = 1;
+        (k == 0 ? model._len_Param : model._inc_Param)[1] = deviation;
+    }
+    model._scl = scl;
+    std::vector<Point> scaled;
+    scaled.reserve(rows.size());
+    for (const auto& p : rows) {
+        Point point{p[0] * scl / model._len_Param[1], p[1] / model._inc_Param[1]};
+        if (!std::isfinite(point.length) || !std::isfinite(point.increment))
+            throw std::overflow_error("Feature scaling overflow");
+        scaled.push_back(point);
+    }
+    return scaled;
+}
+
+// Default fABBA alphabet. For larger codebooks encode chr(33 + label) as UTF-8.
+std::string symbol_for(int label, std::size_t count) {
+    if (count <= 52)
+        return std::string(1, static_cast<char>((label % 2 ? 'a' : 'A') + label / 2));
+    const unsigned cp = 33u + static_cast<unsigned>(label);
+    if (cp < 128) return std::string(1, static_cast<char>(cp));
+    if ((cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff)
+        return "#" + std::to_string(cp);
+    std::string result;
+    if (cp >= 0x10000) {
+        result += static_cast<char>(0xf0 | (cp >> 18));
+        result += static_cast<char>(0x80 | ((cp >> 12) & 63));
+    } else if (cp >= 0x800) {
+        result += static_cast<char>(0xe0 | (cp >> 12));
+    }
+    if (cp < 0x800) result += static_cast<char>(0xc0 | (cp >> 6));
+    else result += static_cast<char>(0x80 | ((cp >> 6) & 63));
+    result += static_cast<char>(0x80 | (cp & 63));
+    return result;
+}
+
+std::vector<int> group(const std::vector<Point>& points, const Rows& original,
+                       Model& model, double alpha, const std::string& sorting, bool verbose) {
+    const std::size_t n = points.size();
+    const bool lexi = sorting == "lexi", l1 = sorting == "1-norm";
+    std::vector<std::size_t> order(n);
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::vector<double> key(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto [x, y] = points[i];
+        key[i] = lexi ? x : l1 ? std::abs(x) + std::abs(y) : std::sqrt(x*x + y*y);
+        if (!std::isfinite(key[i])) throw std::overflow_error("Sort key overflow");
+    }
+    std::sort(order.begin(), order.end(), [&](auto i, auto j) {
+        if (key[i] != key[j]) return key[i] < key[j];
+        if (lexi && points[i].increment != points[j].increment)
+            return points[i].increment < points[j].increment;
+        return i < j;
+    });
+
+    // Lexical ordering sorts increments within each run of equal lengths.
+    // A miss above the seed rules out the rest of that run, but a later
+    // length can still have a close increment.
+    std::vector<std::size_t> run_end;
+    if (lexi) {
+        run_end.resize(n);
+        for (std::size_t first = 0; first < n;) {
+            auto end = first + 1;
+            while (end < n && key[order[end]] == key[order[first]]) ++end;
+            std::fill(run_end.begin() + first, run_end.begin() + end, end);
+            first = end;
+        }
+    }
+    std::vector<int> labels(n, -1);
+    int groups = 0;
+    const double radius2 = alpha * alpha;
+    for (std::size_t pos = 0; pos < n; ++pos) {
+        const auto seed = order[pos];
+        if (labels[seed] != -1) continue;
+        labels[seed] = groups;
+        for (std::size_t k = pos + 1; k < n; ++k) {
+            const auto j = order[k];
+            if (labels[j] != -1) continue;
+            const double dx = points[j].length - points[seed].length;
+            const double dy = points[j].increment - points[seed].increment;
+            // Match fabba_agg.py: test distance before applying its stopping rule.
+            const bool inside = std::isfinite(radius2) ? dx*dx + dy*dy <= radius2
+                                                       : std::hypot(dx, dy) <= alpha;
+            if (inside) labels[j] = groups;
+            else if (key[j] - key[seed] > alpha || (lexi && dx == alpha && dy > 0))
+                break;
+            else if (lexi && dy > 0)
+                k = run_end[k] - 1;
+        }
+        ++groups;
     }
 
-    int lab = 0;
-    std::size_t starting_point;
-    std::vector<int> labels;
-    labels.insert(labels.end(), num, -1);
-    std::vector<std::vector<double> > splist(0); // storing starting point information
-    double center_norm, distance; 
-    std::vector<double> clustc, center;
-    std::string symbol;
-    std::vector<std::vector<double> > cpieces_stack(0), centers(0);
-    double len_m(0.0), inc_m(0.0);
-    for (std::size_t i=0; i<num; i++){
-        starting_point = indices[i];
-        
-        if (labels[starting_point] >= 0){
-            continue;
-        }else{
-            cpieces_stack.clear();
-            clustc = pieces[starting_point]; // starting point as temporary center
-            cpieces_stack.push_back(clustc);
-
-            labels[starting_point] = lab;
-            std::vector<double> insert_sp = {(double)starting_point, (double)lab, clustc[0], clustc[1]};
-            splist.push_back(insert_sp);
-
-            if(sorting == "2-norm"){
-                center_norm = norm(clustc);
-            }else if (sorting == "1-norm"){
-                center_norm = clustc[0] + abs(clustc[1]);
-            }
-        }
-
-        for (auto &j: vslice(indices, i, indices.size())){
-            if (labels[j] >= 0) continue;
-            // early stopping
-            if (sorting == "lexi"){
-                if ((pieces[j][0] - pieces[starting_point][0]) > alpha) break;
-            }else if (sorting == "2-norm"){
-                if (norm(pieces[j]) - center_norm > alpha) break;
-            }else if (sorting == "1-norm"){
-                if (0.707101 * (pieces[j][0] + abs(pieces[j][1]) - center_norm) > alpha) break;
-            }
-
-            distance = norm(clustc - pieces[j]);
-            if (distance <= alpha){
-                labels[j] = lab;
-                cpieces_stack.push_back(pieces[j]);
-            }
-        }
-
-        symbol = generate_symbol(33 + lab);// ASCII convert *static_cast<unsigned char>
-        parameters._hashmap[symbol] = lab; 
-        parameters._inverse_hashmap[lab] = symbol; 
-
-        // calculate centers
-        for (std::size_t c = 0; c < cpieces_stack.size(); c++){
-            len_m = len_m + cpieces_stack[c][0];
-            inc_m = inc_m + cpieces_stack[c][1];
-        }
-
-        len_m = len_m / cpieces_stack.size();
-        inc_m = inc_m / cpieces_stack.size();
-
-        len_m =  parameters._len_Param[1] * len_m + parameters._len_Param[0];
-        inc_m =  parameters._inc_Param[1] * inc_m + parameters._inc_Param[0];
-        
-        center = {len_m, inc_m}; 
-        centers.push_back(center);
-
-        len_m = 0.0; inc_m = 0.0;
-        lab = lab + 1; 
+    // Average in input order, in the original units, including when scl == 0.
+    std::vector<std::size_t> counts(groups);
+    model._centers.assign(groups, std::vector<double>(2, 0));
+    model._hashmap.clear();
+    model._inverse_hashmap.clear();
+    model._symbols.clear();
+    for (std::size_t i = 0; i < n; ++i) {
+        auto& center = model._centers[labels[i]];
+        center[0] += original[i][0];
+        center[1] += original[i][1];
+        ++counts[labels[i]];
     }
-
-    if (verbose == true){
-        std::cout << "Digitization: Reduced pieces of length " << pieces.size() << " to " << lab << " symbols" << std::endl;
+    std::vector<std::string> alphabet;
+    alphabet.reserve(groups);
+    for (int g = 0; g < groups; ++g) {
+        for (auto& value : model._centers[g]) {
+            value /= counts[g];
+            if (!std::isfinite(value)) throw std::overflow_error("Center overflow");
+        }
+        alphabet.push_back(symbol_for(g, groups));
+        model._hashmap.emplace(alphabet.back(), g);
+        model._inverse_hashmap.emplace(g, alphabet.back());
     }
-    parameters._centers = centers;
+    model._symbols.reserve(n);
+    for (int label : labels) model._symbols.push_back(alphabet[label]);
+    if (verbose) std::cout << "Digitization: " << n << " segments -> " << groups << " symbols\n";
     return labels;
 }
+} // namespace
 
-
-
-Model 
-digitize(std::vector<std::vector<double> > pieces, double alpha, std::string sorting, int scl, bool verbose){
-    Model parameters;
-    pieces = remove_col(pieces,2);
-    std::vector<std::vector<double> > spieces = scale_pieces(pieces, parameters, scl);
-    std::vector<int> labels = aggregate(spieces, parameters, alpha, sorting, verbose);
-    //double label_max = *std::max_element(labels.begin(), labels.end());
-    std::vector<std::string> symbols;
-    for (int &label : labels){
-        symbols.push_back(parameters._inverse_hashmap[label]);
-    } 
-    parameters._symbols = symbols;
-    return parameters;
+Model digitize(const Rows& pieces, double alpha, const std::string& sorting,
+               double scl, bool verbose) {
+    validate_digitization(alpha, sorting, scl);
+    Model model;
+    const auto points = scale(pieces, model, scl);
+    group(points, pieces, model, alpha, sorting, verbose);
+    return model;
 }
 
-
-
-
-std::vector<std::vector<double> > 
-scale_pieces(std::vector<std::vector<double> > pieces, Model &parameters, int scl){
-    /*
-        Scale the pieces, speed up the aggregation, and reduce the influence of length over increment.
-    */
-    int num = pieces.size();
-    std::vector<double> lens(num); 
-    std::vector<double> incs(num); 
-    for (std::size_t i=0; i < num; i++){
-        lens[i] = pieces[i][0];
-        incs[i] = pieces[i][1];
-    }
-    double len_m(0.0), inc_m(0.0), len_std(0.0), inc_std(0.0);
-    cal_standard_value(lens, len_m, len_std);
-    cal_standard_value(incs, inc_m, inc_std);
-
-    if (len_std != 0){
-        for (std::size_t i=0; i < num; i++){
-            pieces[i][0] = pieces[i][0] * scl  / len_std;
-            pieces[i][1] = pieces[i][1] / inc_std;
-        }
-        // parameters._len_Param[0] = len_m;
-        parameters._len_Param[1] = len_std;
-        // parameters._inc_Param[0] = inc_m;
-        parameters._inc_Param[1] = inc_std;
-
-    }else{
-        for (std::size_t i=0; i < num; i++){
-            pieces[i][0] = pieces[i][0] * scl;
-            pieces[i][1] = pieces[i][1] / inc_std;
-        }
-        // parameters._len_Param[0] = len_m;
-        parameters._len_Param[1] = 1;
-        // parameters._inc_Param[0] = inc_m;
-        parameters._inc_Param[1] = inc_std;
-    }
-
-    return pieces;
-}
-
-
-
-void 
-cal_standard_value(std::vector<double> vec, double &mean, double &standard_deviation){
-    double sum = std::accumulate(vec.begin(), vec.end(), 0.0);
-    mean = sum / vec.size();
-    std::vector<double> diff(vec.size());
-    std::transform(vec.begin(), vec.end(), diff.begin(), std::bind2nd(std::minus<double>(), mean));
-    double square_sum = std::inner_product(diff.begin(), diff.end(), diff.begin(), 0.0);
-    standard_deviation = std::sqrt(square_sum / vec.size());
-}
-
-
-
-std::vector<std::vector<double> > 
-inverse_digitize(Model& parameters){
-    std::vector<std::vector<double> > pieces(0);
-    for (auto & symbol : parameters._symbols){
-        pieces.push_back(parameters._centers[parameters._hashmap[symbol]]); //std::string(1, symbol)
+Rows scale_pieces(Rows pieces, Model& model, double scl) {
+    validate_digitization(0, "lexi", scl);
+    model = Model{};
+    const auto points = scale(pieces, model, scl);
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+        model.original_lengths.push_back(pieces[i][0]);
+        pieces[i] = {points[i].length, points[i].increment};
     }
     return pieces;
+}
+
+std::vector<int> aggregate(const Rows& scaled, Model& model, double alpha,
+                           const std::string& sorting, bool verbose) {
+    check_rows(scaled, true);
+    validate_digitization(alpha, sorting, model._scl);
+    std::vector<Point> points;
+    Rows original = scaled;
+    if ((!model.original_lengths.empty() || model._scl == 0) &&
+        model.original_lengths.size() != scaled.size())
+        throw std::invalid_argument("Missing original lengths");
+    for (std::size_t i = 0; i < scaled.size(); ++i) {
+        points.push_back({scaled[i][0], scaled[i][1]});
+        original[i][0] = model.original_lengths.empty()
+            ? scaled[i][0] * model._len_Param[1] / model._scl : model.original_lengths[i];
+        original[i][1] *= model._inc_Param[1];
+    }
+    return group(points, original, model, alpha, sorting, verbose);
+}
+
+Rows inverse_digitize(const Model& model, const std::vector<std::string>& symbols) {
+    Rows result;
+    result.reserve(symbols.size());
+    for (const auto& symbol : symbols) {
+        const auto it = model._hashmap.find(symbol);
+        if (it == model._hashmap.end()) throw std::invalid_argument("Unknown symbol");
+        result.push_back(model._centers.at(it->second));
+    }
+    return result;
+}
+
+Rows inverse_digitize(const Model& model) {
+    return inverse_digitize(model, model._symbols);
 }

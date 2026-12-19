@@ -1,18 +1,38 @@
-cmake_minimum_required(VERSION 3.10)
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
+cmake_minimum_required(VERSION 3.15)
+project(cabba VERSION 1.0 LANGUAGES CXX)
+include(CTest)
+include(GNUInstallDirs)
 
-project("ABBA"
-    DESCRIPTION "An efficient symbolic representation compression technique for time series"
-    VERSION 1.0)
+add_library(abba STATIC src/ABBA.cpp src/compress.cpp src/digitization.cpp src/global_func.cpp)
+target_compile_features(abba PUBLIC cxx_std_17)
+set_target_properties(abba PROPERTIES CXX_EXTENSIONS OFF)
+target_include_directories(abba PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+install(TARGETS abba ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} FILES_MATCHING PATTERN "*.h")
 
-set(INCLUDE_DIR include)
-set(SOURCE_DIR src)
+add_executable(cabba_demo runtest.cpp)
+target_link_libraries(cabba_demo PRIVATE abba)
 
-file(GLOB_RECURSE SRC_FILES ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_DIR}/*.cpp)
-
-add_library(abba STATIC ${SRC_FILES})
-target_include_directories(abba PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/${INCLUDE_DIR})
-
-add_executable(ABBA ${CMAKE_CURRENT_SOURCE_DIR}/runtest.cpp)
-target_link_libraries(ABBA PUBLIC abba)
+if(BUILD_TESTING)
+    foreach(name functionTest parameters_test reconstruction_test sorting_test gents regression)
+        add_executable(${name} test/${name}.cpp)
+        target_link_libraries(${name} PRIVATE abba)
+        add_test(NAME ${name} COMMAND ${name})
+        set_tests_properties(${name} PROPERTIES TIMEOUT 30)
+    endforeach()
+    add_executable(cabba_benchmark EXCLUDE_FROM_ALL test/benchmark.cpp)
+    target_link_libraries(cabba_benchmark PRIVATE abba)
+    add_executable(parity test/parity.cpp)
+    target_link_libraries(parity PRIVATE abba)
+    option(CABBA_PYTHON_TESTS "Compare with a local Python fABBA checkout" OFF)
+    if(CABBA_PYTHON_TESTS)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME python_reference COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test/reference.py ${CMAKE_CURRENT_BINARY_DIR}/reference.txt)
+        set_tests_properties(python_reference PROPERTIES FIXTURES_SETUP python_data TIMEOUT 90)
+        add_test(NAME python_parity COMMAND parity ${CMAKE_CURRENT_BINARY_DIR}/reference.txt)
+        set_tests_properties(python_parity PROPERTIES FIXTURES_REQUIRED python_data TIMEOUT 60)
+    endif()
+endif()

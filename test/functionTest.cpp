@@ -39,14 +39,14 @@ using namespace std;
 int main(){
     vector<double> r_fabba_series;
     std::vector<std::string> symbols;
-    fABBA::ABBA fabba;
+    ABBA fabba;
 
         // ---------------- test 1 ------------------ 
     auto ts1 = generate_random_sequence(10, "uniform");
     cout << "\n*****************************test 1" << endl<< endl; 
     print_vector("time series 1:", ts1);
     // no paramters setting; 
-    fabba = fABBA::ABBA(0.01, 0.01, "lexi", 1, 20, true);
+    fabba = ABBA(0.01, 0.01, "lexi", 1, 20, true);
     symbols = fabba.fit_transform(ts1);
     print_vector("symbols: ",symbols);
     r_fabba_series = fabba.inverse_transform(ts1[0]);
@@ -57,7 +57,7 @@ int main(){
     cout << "\n*****************************test 2" << endl<< endl; 
     print_vector("time series 2:", ts2);
     // no paramters setting; 
-    fabba = fABBA::ABBA(0.1, 0.1, "lexi", 1, 20, true);
+    fabba = ABBA(0.1, 0.1, "lexi", 1, 20, true);
     symbols = fabba.fit_transform(ts2);
     print_vector("symbols: ", symbols);
     r_fabba_series = fabba.inverse_transform(ts2[0]);
@@ -316,7 +316,7 @@ int main(){
         2.47358091e-01, 4.02189502e-01, 8.96997382e-01, 4.74823901e-01,
         7.93861544e-01, 5.16099273e-01, 2.24367653e-01, 3.39601972e-02};
 
-    fabba = fABBA::ABBA(0.01, 0.01, "lexi", 1, ts.size(), true);
+    fabba = ABBA(0.01, 0.01, "lexi", 1, ts.size(), true);
     symbols= fabba.fit_transform(ts);
     print_vector("symbols: ", symbols);
     r_fabba_series = fabba.inverse_transform(ts[0]);
@@ -324,5 +324,7 @@ int main(){
     fabba.print_parameters();
     print_vector("inverse time series: ", r_fabba_series);
 
-    return  0;
+    if (symbols.empty() || r_fabba_series.size() != ts.size()) return 1;
+    for (double x : r_fabba_series) if (!std::isfinite(x)) return 1;
+    return std::abs(ts.back() - r_fabba_series.back()) > 1e-9;
 }

@@ -32,102 +32,106 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-* This program design for reading time series storing in csv file.
-* save file:
-*          std::vector<std::pair<std::string, std::vector<double>>> vals = {{"column 1": series1}, {"column 2": series2}};
-*          data_to_csv(vals, "test.csv",  false); // false means do not store the index
-* read file: 
-*          std::vector<std::pair<std::string, std::vector<std::string>>> pairs= read_csv_to_pairs("test.csv", true); // true means read the first column.
 */
 
-
-#include <string>
-#include <iostream>
 #include <fstream>
-#include <algorithm>
-#include <vector>
+#include <iomanip>
+#include <limits>
 #include <stdexcept>
-#include <sstream> 
-#include <numeric>
-#include <utility> 
+#include <string>
+#include <utility>
+#include <type_traits>
+#include <vector>
 
+namespace cabba_csv {
+inline std::string quote(const std::string& field) {
+    if (field.find_first_of(",\"\r\n") == std::string::npos) return field;
+    std::string out = "\"";
+    for (char ch : field) {
+        if (ch == '"') out += '"';
+        out += ch;
+    }
+    return out + '"';
+}
+
+inline bool read_row(std::istream& in, std::vector<std::string>& fields) {
+    fields.clear();
+    if (in.peek() == std::char_traits<char>::eof()) return false;
+    std::string field;
+    bool quoted = false, closed = false;
+    char ch;
+    while (in.get(ch)) {
+        if (quoted) {
+            if (ch != '"') field += ch;
+            else if (in.peek() == '"') { in.get(); field += '"'; }
+            else { quoted = false; closed = true; }
+        } else if (ch == ',' || ch == '\n' || ch == '\r') {
+            fields.push_back(field);
+            if (ch == '\r' && in.peek() == '\n') in.get();
+            if (ch != ',') return true;
+            field.clear();
+            closed = false;
+        } else if (closed) throw std::runtime_error("Unexpected text after quoted field");
+        else if (ch == '"' && field.empty()) quoted = true;
+        else if (ch == '"') throw std::runtime_error("Unexpected CSV quote");
+        else field += ch;
+    }
+    if (quoted) throw std::runtime_error("Unterminated quoted field");
+    fields.push_back(field);
+    return true;
+}
+} // namespace cabba_csv
 
 template<typename T>
-void data_to_csv_base(std::vector<std::pair<std::string, std::vector<T>>>& pairs, std::string filename){
-    std::ofstream write_file(filename);
-    for(int j = 0; j < pairs.size(); ++j){
-        write_file << pairs.at(j).first;
-        if(j != pairs.size() - 1) write_file << ",";
+void data_to_csv(const std::vector<std::pair<std::string, std::vector<T>>>& columns,
+                 const std::string& filename, bool index) {
+    if (columns.empty()) throw std::invalid_argument("No CSV columns");
+    const auto n = columns.front().second.size();
+    for (const auto& col : columns)
+        if (col.second.size() != n) throw std::invalid_argument("Ragged CSV");
+    std::ofstream out(filename, std::ios::binary);
+    out.exceptions(std::ios::failbit | std::ios::badbit);
+    if (index) out << "Index,";
+    for (std::size_t j = 0; j < columns.size(); ++j) {
+        if (j) out << ',';
+        out << cabba_csv::quote(columns[j].first);
     }
-    write_file << "\n";
-
-    for(int i = 0; i < pairs.at(0).second.size(); ++i){
-        for(int j = 0; j < pairs.size(); ++j){
-            write_file << pairs.at(j).second.at(i);
-            if(j != pairs.size() - 1) write_file << ",";
+    out << '\n' << std::setprecision(std::numeric_limits<T>::max_digits10);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (index) out << i << ',';
+        for (std::size_t j = 0; j < columns.size(); ++j) {
+            if (j) out << ',';
+            if constexpr (std::is_same_v<T, std::string>)
+                out << cabba_csv::quote(columns[j].second[i]);
+            else out << columns[j].second[i];
         }
-        write_file << "\n";
+        out << '\n';
     }
-    write_file.close();
+    out.close();
 }
-
 
 template<typename T>
-void data_to_csv(std::vector<std::pair<std::string, std::vector<T>>>& pairs, std::string filename, bool index){
-    T NUM = pairs.at(0).second.size();
-    std::vector<std::pair<std::string, std::vector<T>>> construct_pairs;
-
-    if (index){
-        std::vector<T> range(NUM);
-        std::generate(range.begin(), range.end(), [n = 0] () mutable { return n++; });
-
-        std::pair<std::string, std::vector<T>> fpair = {"Index", range};
-        construct_pairs.push_back(fpair);
-        for (auto & pair : pairs){
-            construct_pairs.push_back({pair});
-        }
-    }else{
-        for (auto & pair : pairs){
-            construct_pairs.push_back({pair});
-        }
-    }
-    data_to_csv_base(construct_pairs, filename);
+void data_to_csv_base(const std::vector<std::pair<std::string, std::vector<T>>>& columns,
+                      const std::string& filename) {
+    data_to_csv(columns, filename, false);
 }
 
-
-std::vector<std::pair<std::string, std::vector<std::string>>> read_csv_to_pairs(std::string filename, bool index=true){
-    std::vector<std::pair<std::string, std::vector<std::string>>> pairs;
-    std::ifstream read_file(filename);
-    try{
-        if(!read_file.is_open()) throw std::runtime_error("runtime error! ");
-        std::string line, colname;
-        std::string val;
-        if(read_file.good()){
-            std::getline(read_file, line);
-            std::stringstream ss(line);
-
-            while(std::getline(ss, colname, ',')) pairs.push_back({colname, std::vector<std::string> {}});
-        }
-
-        while(std::getline(read_file, line)){
-            std::stringstream ss(line);
-            int index_column(1);
-            if (index) index_column = 0;
-
-            while(ss >> val){
-                pairs.at(index_column).second.push_back(val);
-                if(ss.peek() == ',') ss.ignore();
-                index_column = index_column + 1;
-            }
-        }
-        read_file.close();
-        return pairs;
+// index=false skips the first column (both its header and its data).
+inline std::vector<std::pair<std::string, std::vector<std::string>>>
+read_csv_to_pairs(const std::string& filename, bool index = true) {
+    std::ifstream in(filename, std::ios::binary);
+    if (!in) throw std::runtime_error("Cannot open " + filename);
+    in.exceptions(std::ios::badbit);
+    std::vector<std::pair<std::string, std::vector<std::string>>> result;
+    std::vector<std::string> fields;
+    if (!cabba_csv::read_row(in, fields)) return result;
+    const auto width = fields.size();
+    const std::size_t first = index ? 0 : 1;
+    for (auto i = first; i < width; ++i) result.push_back({fields[i], {}});
+    while (cabba_csv::read_row(in, fields)) {
+        if (fields.size() != width) throw std::runtime_error("Ragged CSV");
+        for (auto i = first; i < width; ++i) result[i-first].second.push_back(fields[i]);
     }
-    catch(const std::exception& e)
-    {
-        std::cerr << e.what() << '\n';
-    }
+    return result;
 }
-
-#endif // CSVREADER_H
+#endif

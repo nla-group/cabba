@@ -1,0 +1,29 @@
+# CMake and in-tree builds
+/build*/
+/out/
+/cmake-build-*/
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/CTestTestfile.cmake
+/Testing/
+/DartConfiguration.tcl
+/Makefile
+/install_manifest.txt
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+/ABBA
+/runtest
+/cabba_demo
+__pycache__/
+.venv/
+# Demo and test output only
+/benchmark_test.csv
+/performance.csv
+/test/benchmark_test.csv
+/test/performance.csv
+/regression.csv
+/reference.txt

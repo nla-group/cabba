@@ -30,45 +30,10 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
-#include <random>   
-#include <algorithm>  // generate
-#include <vector>     // vector
-#include <iterator>   // iterator
-#include <iostream>   // cout
 #include "gents.h"
-#include <string>
-
-std::default_random_engine generator_test;
-std::normal_distribution<double> distribution(0.0,1.0);
-
-double normal_dist_test(){
-  return distribution(generator_test);
-}
-
-std::vector<double> generate_time_series(int num){
-  std::vector<double> time_series(num);
-  std::generate(time_series.begin(), time_series.end(), normal_dist_test);
-  return time_series;
-}
-
-  
 int main() {
-  auto time_series = generate_time_series(5);
-
-  auto print = [&] {
-    for (std::cout << "time_series: "; auto ts: time_series)
-        std::cout << ts << " ";
-    std::cout << "\n";
-  };
-
-  print();
-
-  std::cout << std::endl << "************** test header **************" << std::endl;
-
-  time_series  =  generate_random_sequence(5,"trivial");
-  print();
-  
-  std::cout << "well done!" << std::endl;
-  return 0;
+    if (generate_random_sequence(5, "trivial") != std::vector<double>(5, 1)) return 1;
+    for (double x : generate_random_sequence(10, "uniform"))
+        if (x < 0 || x >= 1) return 1;
+    return generate_random_sequence(10, "normal").size() != 10;
 }
-

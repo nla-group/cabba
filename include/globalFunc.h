@@ -33,46 +33,99 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
-#include <vector>
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <numeric>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
-std::string 
-generate_symbol(int value);
+std::string generate_symbol(int value);
+std::vector<double> arange(double length);
+std::vector<double> arange(int length);
+std::vector<std::vector<double>> remove_col(std::vector<std::vector<double>> matrix,
+                                            unsigned column = 2);
 
-std::vector<double> 
-arange(double series_len);
+template <typename T> double norm(const std::vector<T>& vec) {
+    double sum = 0;
+    for (double value : vec) sum += value * value;
+    return std::sqrt(sum);
+}
 
-std::vector<double> 
-arange(int series_len);
+template <typename T> std::vector<T> vslice(const std::vector<T>& series,
+                                             std::size_t start, std::size_t stop) {
+    if (start > stop || stop > series.size()) throw std::out_of_range("Invalid slice");
+    return {series.begin() + start, series.begin() + stop};
+}
 
-template <typename T> double 
-norm(const std::vector<T>&);
+template <typename T>
+std::vector<std::size_t> arg_lexisort(const std::vector<std::vector<T>>& rows) {
+    for (const auto& row : rows)
+        if (row.size() < 2 || !std::isfinite(row[0]) || !std::isfinite(row[1]))
+            throw std::invalid_argument("Expected two finite coordinates");
+    std::vector<std::size_t> order(rows.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::sort(order.begin(), order.end(), [&](auto i, auto j) {
+        if (rows[i][0] != rows[j][0]) return rows[i][0] < rows[j][0];
+        if (rows[i][1] != rows[j][1]) return rows[i][1] < rows[j][1];
+        return i < j;
+    });
+    return order;
+}
 
-template <typename T> std::vector<T> 
-vslice(std::vector<T>, int, int);
+template <typename T>
+std::vector<std::size_t> argsort_norm(const std::vector<std::vector<T>>& rows,
+                                     const std::string& mode = "2-norm") {
+    if (mode != "1-norm" && mode != "2-norm") throw std::invalid_argument("Invalid norm");
+    std::vector<double> keys;
+    keys.reserve(rows.size());
+    for (const auto& row : rows) {
+        double key = 0;
+        if (mode == "2-norm") key = norm(row);
+        else for (double v : row) key += std::abs(v);
+        if (!std::isfinite(key)) throw std::invalid_argument("Non-finite norm");
+        keys.push_back(key);
+    }
+    std::vector<std::size_t> order(rows.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](auto i, auto j){ return keys[i] < keys[j]; });
+    return order;
+}
 
-template <typename T> std::vector<T> 
-arg_lexisort(std::vector<std::vector<T> >);
+template <typename T>
+std::vector<std::vector<T>> quantize(std::vector<std::vector<T>> pieces) {
+    // Round cumulative endpoints so fractional lengths do not accumulate drift.
+    double end = 0, previous = 0;
+    for (auto& p : pieces) {
+        if (p.size() < 2 || p[0] < 1 || !std::isfinite(p[0]) || !std::isfinite(p[1]))
+            throw std::invalid_argument("Invalid segment");
+        end += p[0];
+        const double rounded = std::floor(end + 0.5);
+        if (!std::isfinite(rounded) || rounded <= previous)
+            throw std::overflow_error("Invalid cumulative length");
+        p[0] = static_cast<T>(rounded - previous);
+        previous = rounded;
+    }
+    return pieces;
+}
 
-template <typename T> std::vector<T> 
-argsort_norm(std::vector<std::vector<T> >, std::string norm_t="2-norm");
+template <typename T> void print_vector(const std::string& log, const std::vector<T>& row) {
+    std::cout << log;
+    for (const auto& x : row) std::cout << ' ' << x;
+    std::cout << '\n';
+}
 
-std::vector<std::vector<double> > 
-remove_col(std::vector<std::vector<double> > matrix, unsigned deletecol=2);
+template <typename T>
+void print_matrix(const std::string& log, const std::vector<std::vector<T>>& matrix) {
+    std::cout << log << '\n';
+    for (const auto& row : matrix) print_vector("", row);
+}
 
-template <typename T> void 
-print_sort_matrix(std::vector<std::vector<T> >, std::vector<T>);
-
-template <typename T> void 
-print_vector(std::string, std::vector<T>);
-
-template <typename T> void 
-print_matrix(std::string, std::vector<std::vector<T> >);
-
-template <typename T> void 
-print_sort_matrix(std::string, std::vector<std::vector<T> >, std::vector<T>);
-
-template <typename T> std::vector<std::vector<T> > 
-quantize(std::vector<std::vector<T> >);
-
-#endif // GLOBALFUNC_H
+template <typename T, typename Index>
+void print_sort_matrix(const std::string& log, const std::vector<std::vector<T>>& matrix,
+                       const std::vector<Index>& order) {
+    std::cout << log << '\n';
+    for (auto i : order) print_vector("", matrix.at(i));
+}
+#endif

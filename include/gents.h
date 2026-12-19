@@ -30,54 +30,26 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
-
 #ifndef GENTS_H
 #define GENTS_H
-
-#include <random>   
-#include <algorithm>  // generate
-#include <vector>     // vector
-#include <iterator>   // iterator
-#include <iostream>   // cout
+#include <algorithm>
+#include <random>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
-std::vector<double> generate_random_sequence(int, std::string);
+inline thread_local std::default_random_engine generator;
+inline thread_local std::normal_distribution<double> Normaldistribution(0.0, 1.0);
+inline thread_local std::uniform_real_distribution<double> Uniformdistribution(0.0, 1.0);
+inline double normal_dist() { return Normaldistribution(generator); }
+inline double uniform_dist() { return Uniformdistribution(generator); }
+inline double trivial() { return 1.0; }
 
-/* possible other distributions
-   - uniform_real_distribution
-   - to be continued
-*/
-
-std::default_random_engine generator;
-std::normal_distribution<double> Normaldistribution(0.0,1.0);
-
-double normal_dist(){
-  return Normaldistribution(generator);
+inline std::vector<double> generate_random_sequence(int count, const std::string& distribution) {
+    if (count < 0) throw std::invalid_argument("Negative sequence length");
+    std::vector<double> result(count);
+    std::generate(result.begin(), result.end(), distribution == "normal" ? normal_dist :
+                  distribution == "uniform" ? uniform_dist : trivial);
+    return result;
 }
-
-std::uniform_real_distribution<double> Uniformdistribution(0.0,1.0);
-double uniform_dist(){
-  return Uniformdistribution(generator);
-}
-
-const double NUMBER = 1.0;
-double trivial() {return NUMBER;}
-
-std::vector<double> generate_random_sequence(int num, std::string distribution){
-  std::vector<double> random_sequence(num);
-  
-  if (distribution == "normal"){
-      std::generate(random_sequence.begin(), random_sequence.end(), 
-             normal_dist);
-    }else if (distribution == "uniform"){
-        std::generate(random_sequence.begin(), random_sequence.end(),
-             uniform_dist);
-    }else{
-        std::generate(random_sequence.begin(), random_sequence.end(), 
-             trivial);
-    }
-  return random_sequence;
-}
-
-
-#endif // GENTS_H
+#endif

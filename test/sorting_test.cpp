@@ -30,34 +30,11 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
-#include <vector>
-#include <string>
-#include <iostream>
 #include "globalFunc.h"
-
-using namespace std;
-
-
-std::vector<std::vector<double> > load_data(){
-    std::vector<std::vector<double> > data = {{2,0.3}, {2,0.2}, {1,0.9}, {3, -0.24}, {3, -0.12}, {3, 0.67}};
-    return data;
-}
-
-
-int main(){
-    std::vector<std::vector<double> > data = load_data();
-    print_matrix(data);
-
-    cout << endl;
-
-    std::vector<double> ind = argsort_norm(data,  "2-norm");
-    print_sort_matrix(data, ind);
-
-    cout << endl;
-
-    ind = arg_lexisort(data);
-    print_sort_matrix(data, ind);
-
-    return 0;
-
+int main() {
+    const std::vector<std::vector<double>> data{{2,0.3},{2,0.2},{1,0.9},{3,-0.24},{3,-0.12},{3,0.67}};
+    if (argsort_norm(data) != std::vector<std::size_t>{2,1,0,4,3,5}) return 1;
+    if (argsort_norm(data, "1-norm") != std::vector<std::size_t>{2,1,0,4,3,5}) return 1;
+    if (arg_lexisort(data) != std::vector<std::size_t>{2,1,0,3,4,5}) return 1;
+    return arg_lexisort<double>({{1.01,-1},{1,1}}).front() != 1;
 }

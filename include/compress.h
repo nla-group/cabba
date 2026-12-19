@@ -31,21 +31,16 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
 */
 
-
-#include <limits>
 #include <vector>
 
-std::vector<std::vector<double> > 
-compress(std::vector<double>& pieces, double tol=0.5, int max_len=std::numeric_limits<int>::max(), bool verbose=true);
+// Rows contain [number of intervals, increment, sum of squared residuals].
+std::vector<std::vector<double>> compress(const std::vector<double>& series,
+    double tol = 0.5, int max_len = -1, bool verbose = true);
 
+template <typename T> std::vector<T> stable_range(T n);
 
-template <typename T> std::vector<T> 
-stable_range(T n);
-
-std::vector<double> 
-inverse_compress(std::vector<std::vector<double> >& pieces, double& start);
-
-#endif // COMPRESS_H
+std::vector<double> inverse_compress(const std::vector<std::vector<double>>& pieces,
+                                     double start);
+#endif

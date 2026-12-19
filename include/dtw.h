@@ -31,63 +31,30 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-* Dynamic Time Warping
-* Measure the similarity of between time series.
-*
-* Examples
-* --------
-*    std::vector<double> ts1 = {2,3,3,2,3,4,2,1,3,2};
-*    std::vector<double> ts2 = {1.2,2,1,2,3.5,4.1,1.8,2.5,3,2};
-*    cout << "manhattan: " << DTW(ts1, ts2, dist_manhattan, 0) << endl; // standard implementation
-*    cout << "euclidean: " << DTW(ts1, ts2, dist_euclidean, 1) << endl; // ts learn default implementation
 */
 
-
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <vector>
-#include <bits/stdc++.h>
-using namespace std;
 
-
-template<typename T>
-T dist_euclidean(T value1, T value2){
-    return pow((value1 - value2),2);
-}
-    // auto dist = [](auto a, auto b) { return abs(a - b);};
-    // auto dist = [](auto a, auto b) { return pow((a - b),2);};
-
+template<typename T> T dist_euclidean(T a, T b) { return (a - b) * (a - b); }
+template<typename T> T dist_manhattan(T a, T b) { return std::abs(a - b); }
 
 template<typename T>
-float DTW(std::vector<T> const &series1, std::vector<T> const &series2, float (*dist)(float, float), bool i_sqrt){
-    int nrows(series1.size()), ncols(series2.size());
-
-    float distance_matrix[nrows + 1][ncols + 1];
-    
-    for (int i=0; i<nrows+1; i++){
-        for (int j=0; j<nrows+1; j++){
-            distance_matrix[i][j] = std::numeric_limits<float>::infinity();
-        }
+float DTW(const std::vector<T>& a, const std::vector<T>& b,
+          float (*dist)(float, float), bool take_root) {
+    if (!dist) throw std::invalid_argument("Missing distance function");
+    const auto inf = std::numeric_limits<float>::infinity();
+    std::vector<float> previous(b.size() + 1, inf), current(b.size() + 1, inf);
+    previous[0] = 0;
+    for (auto x : a) {
+        for (std::size_t j = 1; j <= b.size(); ++j)
+            current[j] = dist(x, b[j-1]) + std::min({previous[j], current[j-1], previous[j-1]});
+        previous.swap(current);
+        current[0] = inf;
     }
-    distance_matrix[0][0] = 0.0;
-    float store_elements[3];
-    float cost, min_last;
-    for (int i=1; i<nrows+1; i++){
-        for (int j=1; j<nrows+1; j++){
-            cost = dist((float)series1[i-1], (float)series2[j-1]);
-            store_elements[0] = distance_matrix[i-1][j];
-            store_elements[1] = distance_matrix[i][j-1];
-            store_elements[2] =  distance_matrix[i-1][j-1];
-            min_last = *min_element(store_elements, store_elements+3);
-            distance_matrix[i][j] = cost + min_last;
-            // cout << distance_matrix[i][j] << " ";
-        }
-        // cout << endl;
-    }
-    
-    if (i_sqrt == true){
-        return sqrt(distance_matrix[series1.size()][series2.size()]);
-    }else{
-        return distance_matrix[series1.size()][series2.size()];
-    }
+    return take_root ? std::sqrt(previous.back()) : previous.back();
 }
-#endif // DTW_H
+#endif

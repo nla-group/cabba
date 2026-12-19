@@ -28,97 +28,66 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-* ABBA -- an accelerated ABBA based on adaptive polygonal chain approximation of time series
-*
-*  Parameters
-*  ----------    
-*     tol - default=0.1
-*         Control tolerence for compression.
-*     
-*     alpha -  default=0.5
-*         Control tolerence for digitization.        
-*     
-*     sorting - default='2-norm', {'lexi', '1-norm', '2-norm'}
-*         by which the sorting pieces prior to aggregation.
-* 
-*     scl - default=1
-*         Scale for length, default as 1, refers to 2d-digitization, otherwise implement 1d-digitization.
-*     
-*     verbose - default=1
-*         Verbosity mode, control logs print, default as 1; print logs.
-*     
-*     max_len - default=1
-*         The max length for each segment, optional choice for compression.
-*     
-*     string_form - boolean, default=true
-*         Whether to return with string form
-*
-*  Methods:
-*  ----------
-*     std::string ABBA::fit_transform(std::vector<T>&)
-*          Transform time series into symbols.
-*
-*     std::vector<T> ABBA::inverse_transform(std::string& symbols, T& start)
-*          Reconstruct the symbols back into time series.
-*
-*  Attributes
-*  ---------- 
-*  parameters - Model, store the parameters of fABBA
 */
-
-
 
 #include "ABBA.h"
 #include "compress.h"
-#include "digitization.h"
-#include "globalFunc.h"
-
+#include <algorithm>
+#include <cmath>
 #include <iostream>
-#include <vector>
-#include <string>
+#include <stdexcept>
+#include <utility>
 
-
-ABBA::ABBA (double _tol, double _alpha, std::string _sorting,
-            int _scl, int _maxlen, bool _verbose){
-    tol = _tol;
-    alpha=_alpha;
-    sorting=_sorting;
-    scl=_scl;
-    maxlen=_maxlen; 
-    verbose=_verbose;
+ABBA::ABBA(double tolerance, double radius, std::string order, double scale,
+           int max_length, bool log)
+    : tol(tolerance), alpha(radius), sorting(std::move(order)), scl(scale),
+      maxlen(max_length), verbose(log) {
+    if (!std::isfinite(tol) || tol < 0 || (maxlen != -1 && maxlen < 1))
+        throw std::invalid_argument("Invalid tolerance or maximum length");
+    validate_digitization(alpha, sorting, scl);
 }
 
-std::vector<std::string> 
-ABBA::fit_transform(std::vector<double>& series){
-    std::vector<std::vector<double> > pieces = compress(series, tol, maxlen, verbose);
-    this->parameters = digitize(pieces, alpha, sorting, scl, verbose);
-    return this->parameters._symbols;
-}
-
-
-std::vector<double> 
-ABBA::inverse_transform(double& start){
-    std::vector<std::vector<double> > r_pieces = inverse_digitize(this->parameters);
-    // std::cout << std::endl << "id pieces:" << std::endl; print_matrix("inverse digitization:", r_pieces);
-    r_pieces = quantize(r_pieces);
-    // std::cout << std::endl << "iq pieces:" << std::endl; print_matrix("quantize:", r_pieces);
-    std::vector<double> r_series = inverse_compress(r_pieces, start);
-    return r_series;
-}
-
-
-void 
-ABBA::print_parameters(){
-    print_matrix("Centers: ", this->parameters._centers);
-
-    std::cout << std::endl << "Hashmap 1:" << std::endl;
-    for(auto item : this->parameters._hashmap){
-        std::cout << "key: " << item.first << " value: "<< item.second << "\n";
+std::vector<std::string> ABBA::fit_transform(const std::vector<double>& series) {
+    // Match fABBA.fit_transform's default backward fill without mutating input.
+    const auto* input = &series;
+    std::vector<double> filled;
+    if (std::any_of(series.begin(), series.end(), [](double x){ return std::isnan(x); })) {
+        filled = series;
+        double next = 0;
+        for (auto it = filled.rbegin(); it != filled.rend(); ++it) {
+            if (std::isnan(*it)) *it = next;
+            else next = *it;
+        }
+        input = &filled;
     }
+    parameters = digitize(compress(*input, tol, maxlen, verbose), alpha, sorting, scl, verbose);
+    return parameters._symbols;
+}
 
-    std::cout << std::endl << "Hashmap 2:" << std::endl;
-    for(auto item : this->parameters._inverse_hashmap){
-        std::cout << "key: " << item.first << " value: "<< item.second << "\n";
+const Model& ABBA::model() const {
+    if (parameters._centers.empty()) throw std::logic_error("Call fit_transform first");
+    return parameters;
+}
+
+std::vector<double> ABBA::inverse_transform(double start) const {
+    return inverse_transform(model()._symbols, start, model());
+}
+
+std::vector<double> ABBA::inverse_transform(const std::vector<std::string>& symbols,
+                                             double start) const {
+    return inverse_transform(symbols, start, model());
+}
+
+std::vector<double> ABBA::inverse_transform(const std::vector<std::string>& symbols,
+                                             double start, const Model& codebook) {
+    return inverse_compress(quantize(inverse_digitize(codebook, symbols)), start);
+}
+
+void ABBA::print_parameters() const {
+    const auto& m = model();
+    for (const auto& entry : m._inverse_hashmap) {
+        const auto& center = m._centers.at(entry.first);
+        std::cout << entry.second << ": length=" << center[0]
+                  << ", increment=" << center[1] << '\n';
     }
 }

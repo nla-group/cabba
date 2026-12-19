@@ -31,86 +31,137 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include "compress.h"
-#include "globalFunc.h"
-#include "operatorLoader.h"
-
-#include <cmath>
-#include <vector>
-#include <iostream>
 #include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <numeric>
+#include <stdexcept>
 
+namespace {
+double segment_error(const double* x, std::size_t length, double slope, double bound) {
+    double sse = 0;
+    for (std::size_t k = 1; k <= length; ++k) {
+        const double residual = (x[0] + slope * k) - x[k];
+        sse += residual * residual;
+        if (sse > bound) break;
+    }
+    return sse;
+}
 
-// Compression
-std::vector<std::vector<double> > 
-compress(std::vector<double>& series, double tol, int max_len, bool verbose){
-    int start(0), end(1);
-    int series_len = series.capacity();
-    std::vector<std::vector<double> > pieces(0);
-    std::vector<double> range(series_len), subrange, errors;
-    std::generate(range.begin(), range.end(), [n = 0] () mutable { return n++; });
-    std::vector<double> last_piece = {0.0, 0.0, 0.0};
-    double eps = std::numeric_limits<double>::epsilon();
-    double inc(0.0), err(0.0);
+// For a fixed k, the prediction is monotone in the slope. The larger absolute
+// residual at the two extreme slopes bounds every candidate's residual.
+// Sum over the longest prefix and compare with the shortest prefix's budget.
+bool all_extensions_fit(const double* x, std::size_t length, std::size_t last,
+                        double bound) {
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (auto j = length + 1; j <= last; ++j) {
+        const double slope = (x[j] - x[0]) / j;
+        if (!std::isfinite(slope)) return false;
+        lo = std::min(lo, slope);
+        hi = std::max(hi, slope);
+    }
+    double upper = 0;
+    for (std::size_t k = 1; k <= last; ++k) {
+        const double a = (x[0] + lo * k) - x[k];
+        const double b = (x[0] + hi * k) - x[k];
+        const double worst = std::max(std::abs(a), std::abs(b));
+        upper += worst * worst;
+        if (upper > bound) return false;
+    }
+    return std::isfinite(upper);
+}
+} // namespace
 
-    while (end < series_len){
-        inc = series[end] - series[start];
-        subrange = vslice(range, 0, end-start+1);
-        errors = series[start] + (inc / (end-start)) * subrange;
-        errors = errors - vslice(series, start, end+1);
-        err = norm(errors);
+std::vector<std::vector<double>> compress(const std::vector<double>& series,
+                                          double tol, int max_len, bool verbose) {
+    if (series.size() < 2 || !std::isfinite(tol) || tol < 0 ||
+        (max_len != -1 && max_len < 1))
+        throw std::invalid_argument("Need >=2 samples, finite tol >= 0 and max_len = -1 or >= 1");
+    for (double v : series)
+        if (!std::isfinite(v)) throw std::invalid_argument("Non-finite sample");
 
-        if ((pow(err,2) <= tol*(end-start-1) + eps) && (end-start-1 < max_len)){
-            last_piece[1] = inc; last_piece[2] = err;
-            end = end + 1;
-        }else{
-            last_piece[0] = end-start-1;
-            pieces.push_back(last_piece);
-            start = end - 1;
+    const std::size_t limit = max_len == -1 ? series.size() : max_len;
+    std::vector<std::vector<double>> pieces;
+    for (std::size_t start = 0; start < series.size() - 1;) {
+        // Adjacent samples always define a valid segment. Even if subtraction
+        // loses precision, a rejected extension must advance at least one step.
+        std::size_t length = 1;
+        double inc = series[start + 1] - series[start], error = 0;
+        if (!std::isfinite(inc)) throw std::overflow_error("Increment overflow");
+        const auto available = std::min(limit, series.size() - 1 - start);
+        const auto* x = series.data() + start;
+        bool needs_error = false;
+        while (length < available) {
+            const double bound = tol * length + std::numeric_limits<double>::epsilon();
+            // Short segments use the scalar loop. For long segments, try to
+            // certify a block, halving it when the bound is inconclusive.
+            if (length >= 32) {
+                auto step = std::min(length, available - length);
+                while (step >= 8 && !all_extensions_fit(x, length, length + step, bound))
+                    step /= 2;
+                if (step >= 8) {
+                    length += step;
+                    inc = x[length] - x[0];
+                    needs_error = true;
+                    continue;
+                }
+            }
+            const auto next = length + 1;
+            const double delta = series[start + next] - series[start];
+            if (!std::isfinite(delta)) break;
+            const double sse = segment_error(x, next, delta / next, bound);
+            if (!std::isfinite(sse) || sse > bound) break;
+            length = next;
+            inc = delta;
+            error = sse;
+            needs_error = false;
         }
+        if (needs_error)
+            error = segment_error(x, length, inc / length, std::numeric_limits<double>::infinity());
+        pieces.push_back({static_cast<double>(length), inc, error});
+        start += length;
     }
-
-    last_piece[0] = end - start - 1;
-    pieces.push_back(last_piece);
-
-    if (verbose){
-        std::cout << "Compression: Reduced time series of length " << series.size() << " to " << pieces.size() << " segments" << std::endl;
-    }
-
+    if (verbose)
+        std::cout << "Compression: " << series.size() << " samples -> "
+                  << pieces.size() << " segments\n";
     return pieces;
 }
 
-
-
-template <typename T> std::vector<T> 
-stable_range(T n){
-    std::vector<T> inc_range;
-    for(int i=0; i<n; i++){
-        inc_range.push_back(i);
-    }
-    return inc_range;
+template <typename T> std::vector<T> stable_range(T n) {
+    if (!std::isfinite(n) || n < 0 || std::ceil(n) >= std::vector<T>().max_size())
+        throw std::invalid_argument("Invalid range");
+    std::vector<T> result(static_cast<std::size_t>(std::ceil(n)));
+    std::iota(result.begin(), result.end(), std::size_t{0});
+    return result;
 }
+template std::vector<int> stable_range(int);
+template std::vector<float> stable_range(float);
+template std::vector<double> stable_range(double);
 
-
-
-template std::vector<int> stable_range<int>(int n);
-
-template std::vector<float> stable_range<float>(float n);
-
-template std::vector<double> stable_range<double>(double n);
-
-
-
-std::vector<double> 
-inverse_compress(std::vector<std::vector<double> >& pieces, double& start){
-    std::vector<double> series = {start}, x, y, srange;
-    
-    double scale;
-    for(int i=0; i < pieces.size(); i++){
-        scale = pieces[i][1] / pieces[i][0];
-        srange = stable_range(pieces[i][0] + 1.0); 
-        x = scale * srange;
-        y = series[series.size()-1] + x; //*(series.end()-1) + x;
-        series.insert(series.end(), y.begin()+1, y.end()); 
+std::vector<double> inverse_compress(const std::vector<std::vector<double>>& pieces,
+                                     double start) {
+    if (!std::isfinite(start)) throw std::invalid_argument("Non-finite start");
+    std::vector<double> series;
+    std::size_t count = 1;
+    for (const auto& p : pieces) {
+        if (p.size() < 2 || !std::isfinite(p[1]) || !std::isfinite(p[0]) ||
+            p[0] < 1 || p[0] != std::floor(p[0]))
+            throw std::invalid_argument("Expected positive integer length and finite increment");
+        if (p[0] >= static_cast<double>(series.max_size() - count))
+            throw std::length_error("Reconstruction too large");
+        count += static_cast<std::size_t>(p[0]);
+    }
+    series.reserve(count);
+    series.push_back(start);
+    for (const auto& p : pieces) {
+        const auto length = static_cast<std::size_t>(p[0]);
+        const double slope = p[1] / p[0];
+        for (std::size_t k = 1; k < length; ++k)
+            series.push_back(start + k * slope);
+        start += p[1];
+        if (!std::isfinite(start)) throw std::overflow_error("Reconstruction overflow");
+        series.push_back(start);
     }
     return series;
 }
